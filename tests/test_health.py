@@ -14,6 +14,13 @@ def test_health_endpoint():
     assert body["ocr_provider"] in {"noop", "gemini", "openai"}
 
 
+def test_scalar_docs_endpoint():
+    client = TestClient(app)
+    res = client.get("/docs")
+    assert res.status_code == 200
+    assert "@scalar/api-reference" in res.text
+
+
 def test_api_key_guard_enforced_when_configured():
     def override_settings():
         return Settings(API_KEYS="secret-test-key")
