@@ -17,7 +17,10 @@ cp .env.example .env
 uvicorn app.main:app --reload --port 8010
 ```
 
-Interactive Swagger docs: `http://127.0.0.1:8010/docs`
+Interactive API documentation:
+- **Scalar API Reference:** `http://127.0.0.1:8010/docs`
+- **Swagger UI:** `http://127.0.0.1:8010/swagger`
+- **ReDoc:** `http://127.0.0.1:8010/redoc`
 
 ## Endpoints
 
