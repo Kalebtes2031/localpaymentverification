@@ -1,0 +1,85 @@
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from fastapi.testclient import TestClient
+
+from app.core.config import Settings, get_settings
+from app.main import app
+from app.schemas.verification import BankCode, OCRResult
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def test_verify_by_reference_telebirr_end_to_end():
+    html = (FIXTURES / "telebirr_receipt.html").read_text(encoding="utf-8")
+    mock_resp = MagicMock(status_code=200, text=html)
+    mock_client = AsyncMock()
+    mock_client.__aenter__.return_value.get = AsyncMock(return_value=mock_resp)
+
+    client = TestClient(app)
+    with patch("app.verifiers.telebirr.httpx.AsyncClient", return_value=mock_client):
+        res = client.post(
+            "/v1/verify/reference",
+            json={
+                "bank": "TELEBIRR",
+                "reference_number": "DLG7NE2OV3",
+                "expected_amount": "10.00",
+                "expected_receiver_account": "0921810111",
+                "expected_receiver_name": "Hirut Mengistu",
+            },
+        )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "verified"
+    assert body["bank_receipt"]["settled_amount"] == "10"
+    assert body["match"]["matched"] is True
+
+
+def test_verify_upload_with_mocked_ocr_and_dashen_portal():
+    html = (FIXTURES / "dashen_receipt.html").read_text(encoding="utf-8")
+    mock_resp = MagicMock(status_code=200, text=html)
+    mock_client = AsyncMock()
+    mock_client.__aenter__.return_value.get = AsyncMock(return_value=mock_resp)
+
+    mock_ocr = AsyncMock()
+    mock_ocr.extract = AsyncMock(
+        return_value=OCRResult(
+            provider="openai",
+            sender_bank=BankCode.DASHEN,
+            transaction_reference="099LTWS2635000Wq",
+            amount=Decimal("100.00"),
+        )
+    )
+
+    app.dependency_overrides[get_settings] = lambda: Settings(OCR_PROVIDER="openai", OPENAI_API_KEY="sk-test")
+    try:
+        client = TestClient(app)
+        with (
+            patch("app.services.pipeline.get_ocr_provider", return_value=mock_ocr),
+            patch("app.verifiers.dashen.httpx.AsyncClient", return_value=mock_client),
+        ):
+            res = client.post(
+                "/v1/verify",
+                files={"file": ("receipt.jpg", b"fake-jpeg-bytes", "image/jpeg")},
+                data={
+                    "expected_amount": "100.00",
+                    "expected_receiver_account": "0942190828",
+                    "expected_receiver_name": "Kaleb Tesfaye Ayele",
+                },
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "verified"
+    assert body["bank"] == "DASHEN"
+    assert body["reference_number"] == "099LTWS2635000Wq"
+    assert body["match"]["matched"] is True
+
+
+def test_verify_upload_requires_input():
+    client = TestClient(app)
+    res = client.post("/v1/verify")
+    assert res.status_code == 400

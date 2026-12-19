@@ -1,0 +1,113 @@
+from datetime import datetime
+from decimal import Decimal
+from typing import Iterable, Optional
+
+from app.core.config import Settings
+from app.ocr.registry import get_ocr_provider
+from app.schemas.verification import (
+    BankCode,
+    OCRResult,
+    VerificationResponse,
+    VerificationStatus,
+)
+from app.services.matcher import evaluate_match
+from app.verifiers.registry import get_verifier
+
+
+async def verify_payment(
+    settings: Settings,
+    *,
+    bank: Optional[BankCode] = None,
+    reference_number: Optional[str] = None,
+    receipt_url: Optional[str] = None,
+    image_bytes: Optional[bytes] = None,
+    mime_type: str = "image/jpeg",
+    expected_amount: Optional[Decimal] = None,
+    expected_receiver_account: Optional[str] = None,
+    expected_receiver_name: Optional[str] = None,
+    sender_account: Optional[str] = None,
+    order_created_at: Optional[datetime] = None,
+    used_references: Optional[Iterable[str]] = None,
+) -> VerificationResponse:
+    ocr_result: Optional[OCRResult] = None
+    target_bank = bank
+    target_ref = (reference_number or "").strip() or None
+    target_url = (receipt_url or "").strip() or None
+    target_sender = sender_account
+
+    # Run OCR if we are missing either bank or reference_number (and an image was provided)
+    if image_bytes and (not target_ref or not target_bank or target_bank == BankCode.OTHER):
+        ocr_provider = get_ocr_provider(settings)
+        ocr_result = await ocr_provider.extract(image_bytes, mime_type=mime_type)
+        if not target_bank or target_bank == BankCode.OTHER:
+            target_bank = ocr_result.sender_bank
+        target_ref = target_ref or ocr_result.transaction_reference
+        target_url = target_url or ocr_result.receipt_url
+        target_sender = target_sender or ocr_result.sender_account
+
+    if not target_bank or target_bank == BankCode.OTHER:
+        return VerificationResponse(
+            status=VerificationStatus.PARSE_FAILED,
+            bank=BankCode.OTHER,
+            reference_number=target_ref,
+            ocr=ocr_result,
+            error="Could not determine sender bank. Provide 'bank' or enable an OCR provider.",
+        )
+
+    if not target_ref and not target_url:
+        return VerificationResponse(
+            status=VerificationStatus.PARSE_FAILED,
+            bank=target_bank,
+            ocr=ocr_result,
+            error="Could not extract transaction reference or receipt URL.",
+        )
+
+    try:
+        verifier = get_verifier(target_bank)
+    except ValueError as exc:
+        return VerificationResponse(
+            status=VerificationStatus.PARSE_FAILED,
+            bank=target_bank,
+            reference_number=target_ref,
+            ocr=ocr_result,
+            error=str(exc),
+        )
+
+    bank_data = await verifier.verify(
+        target_ref or "",
+        receipt_url=target_url,
+        receiver_account=expected_receiver_account,
+        sender_account=target_sender,
+        timeout=settings.HTTP_TIMEOUT_SECONDS,
+    )
+
+    if not bank_data.portal_reachable:
+        return VerificationResponse(
+            status=VerificationStatus.UNREACHABLE,
+            bank=target_bank,
+            reference_number=target_ref,
+            ocr=ocr_result,
+            bank_receipt=bank_data,
+            error=f"Bank portal unreachable or unparsed ({bank_data.status or bank_data.raw_source}).",
+        )
+
+    match_res = evaluate_match(
+        bank_data,
+        expected_amount=expected_amount,
+        expected_receiver_account=expected_receiver_account,
+        expected_receiver_name=expected_receiver_name,
+        order_created_at=order_created_at,
+        used_references=used_references,
+        amount_tolerance=settings.AMOUNT_TOLERANCE_ETB,
+        time_skew_minutes=settings.PAYMENT_TIME_SKEW_MINUTES,
+    )
+
+    final_status = VerificationStatus.VERIFIED if match_res.matched else VerificationStatus.UNMATCHED
+    return VerificationResponse(
+        status=final_status,
+        bank=target_bank,
+        reference_number=bank_data.reference_number,
+        ocr=ocr_result,
+        bank_receipt=bank_data,
+        match=match_res,
+    )
