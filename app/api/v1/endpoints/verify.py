@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
 from pydantic import BaseModel
 
 from app.core.config import Settings, get_settings
@@ -55,6 +55,8 @@ async def verify_receipt_upload(
     expected_receiver_name: Optional[str] = Form(default=None),
     sender_account: Optional[str] = Form(default=None),
     order_created_at: Optional[datetime] = Form(default=None),
+    x_ocr_provider: Optional[str] = Header(default=None, alias="X-OCR-Provider"),
+    x_ocr_api_key: Optional[str] = Header(default=None, alias="X-OCR-API-Key"),
     settings: Settings = Depends(get_settings),
 ) -> VerificationResponse:
     if not file and not reference_number and not receipt_url:
@@ -78,4 +80,6 @@ async def verify_receipt_upload(
         expected_receiver_name=expected_receiver_name,
         sender_account=sender_account,
         order_created_at=order_created_at,
+        ocr_provider_override=x_ocr_provider,
+        ocr_api_key_override=x_ocr_api_key,
     )

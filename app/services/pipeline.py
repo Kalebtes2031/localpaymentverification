@@ -28,6 +28,8 @@ async def verify_payment(
     sender_account: Optional[str] = None,
     order_created_at: Optional[datetime] = None,
     used_references: Optional[Iterable[str]] = None,
+    ocr_provider_override: Optional[str] = None,
+    ocr_api_key_override: Optional[str] = None,
 ) -> VerificationResponse:
     ocr_result: Optional[OCRResult] = None
     target_bank = bank
@@ -37,7 +39,11 @@ async def verify_payment(
 
     # Run OCR if we are missing either bank or reference_number (and an image was provided)
     if image_bytes and (not target_ref or not target_bank or target_bank == BankCode.OTHER):
-        ocr_provider = get_ocr_provider(settings)
+        ocr_provider = get_ocr_provider(
+            settings,
+            provider_override=ocr_provider_override,
+            api_key_override=ocr_api_key_override,
+        )
         ocr_result = await ocr_provider.extract(image_bytes, mime_type=mime_type)
         if not target_bank or target_bank == BankCode.OTHER:
             target_bank = ocr_result.sender_bank

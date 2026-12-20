@@ -83,3 +83,19 @@ def test_verify_upload_requires_input():
     client = TestClient(app)
     res = client.post("/v1/verify")
     assert res.status_code == 400
+
+
+def test_byok_headers_override_default_ocr_provider():
+    from app.core.config import Settings
+    from app.ocr.gemini_provider import GeminiOCRProvider
+    from app.ocr.openai_provider import OpenAIOCRProvider
+    from app.ocr.registry import get_ocr_provider
+
+    base = Settings(OCR_PROVIDER="noop")
+    p1 = get_ocr_provider(base, provider_override="openai", api_key_override="sk-byok")
+    assert isinstance(p1, OpenAIOCRProvider)
+    assert p1.api_key == "sk-byok"
+
+    p2 = get_ocr_provider(base, provider_override="gemini", api_key_override="gem-byok")
+    assert isinstance(p2, GeminiOCRProvider)
+    assert p2.api_key == "gem-byok"
