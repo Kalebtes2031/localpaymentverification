@@ -17,18 +17,22 @@ def test_verify_by_reference_telebirr_end_to_end():
     mock_client = AsyncMock()
     mock_client.__aenter__.return_value.get = AsyncMock(return_value=mock_resp)
 
-    client = TestClient(app)
-    with patch("app.verifiers.telebirr.httpx.AsyncClient", return_value=mock_client):
-        res = client.post(
-            "/v1/verify/reference",
-            json={
-                "bank": "TELEBIRR",
-                "reference_number": "DLG7NE2OV3",
-                "expected_amount": "10.00",
-                "expected_receiver_account": "0921810111",
-                "expected_receiver_name": "Hirut Mengistu",
-            },
-        )
+    app.dependency_overrides[get_settings] = lambda: Settings(API_KEYS="")
+    try:
+        client = TestClient(app)
+        with patch("app.verifiers.telebirr.httpx.AsyncClient", return_value=mock_client):
+            res = client.post(
+                "/v1/verify/reference",
+                json={
+                    "bank": "TELEBIRR",
+                    "reference_number": "DLG7NE2OV3",
+                    "expected_amount": "10.00",
+                    "expected_receiver_account": "0921810111",
+                    "expected_receiver_name": "Hirut Mengistu",
+                },
+            )
+    finally:
+        app.dependency_overrides.clear()
     assert res.status_code == 200
     body = res.json()
     assert body["status"] == "verified"
@@ -52,7 +56,7 @@ def test_verify_upload_with_mocked_ocr_and_dashen_portal():
         )
     )
 
-    app.dependency_overrides[get_settings] = lambda: Settings(OCR_PROVIDER="openai", OPENAI_API_KEY="sk-test")
+    app.dependency_overrides[get_settings] = lambda: Settings(API_KEYS="", OCR_PROVIDER="openai", OPENAI_API_KEY="sk-test")
     try:
         client = TestClient(app)
         with (
@@ -80,9 +84,13 @@ def test_verify_upload_with_mocked_ocr_and_dashen_portal():
 
 
 def test_verify_upload_requires_input():
-    client = TestClient(app)
-    res = client.post("/v1/verify")
-    assert res.status_code == 400
+    app.dependency_overrides[get_settings] = lambda: Settings(API_KEYS="")
+    try:
+        client = TestClient(app)
+        res = client.post("/v1/verify")
+        assert res.status_code == 400
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_byok_headers_override_default_ocr_provider():

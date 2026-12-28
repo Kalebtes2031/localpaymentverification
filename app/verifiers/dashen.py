@@ -25,15 +25,16 @@ class DashenVerifier(BankVerifier):
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             "Accept": "text/html,application/xhtml+xml,*/*",
         }
-        try:
-            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-                resp = await client.get(url, headers=headers)
-        except httpx.HTTPError:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            resp, err_name = await self.fetch_with_retry(client, url, headers=headers, retries=1)
+
+        if resp is None:
             return BankReceiptData(
                 bank=self.bank_code,
                 reference_number=ref,
                 portal_url=url,
                 portal_reachable=False,
+                status=err_name or "HTTP_ERROR",
                 raw_source="dashen_http_error",
             )
 

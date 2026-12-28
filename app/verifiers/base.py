@@ -1,10 +1,12 @@
 from abc import ABC, abstractmethod
+import asyncio
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import re
-from typing import Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from bs4 import BeautifulSoup
+import httpx
 
 from app.schemas.verification import BankCode, BankReceiptData
 
@@ -67,3 +69,24 @@ class BankVerifier(ABC):
             except ValueError:
                 continue
         return None
+
+    @staticmethod
+    async def fetch_with_retry(
+        client: httpx.AsyncClient,
+        url: str,
+        *,
+        headers: Optional[Dict[str, str]] = None,
+        retries: int = 1,
+        backoff_seconds: float = 0.8,
+    ) -> Tuple[Optional[httpx.Response], Optional[str]]:
+        """Fetch a bank portal URL with a single retry on transient network/timeout errors."""
+        last_err: Optional[str] = None
+        for attempt in range(retries + 1):
+            try:
+                resp = await client.get(url, headers=headers)
+                return resp, None
+            except httpx.HTTPError as exc:
+                last_err = type(exc).__name__
+                if attempt < retries:
+                    await asyncio.sleep(backoff_seconds)
+        return None, last_err

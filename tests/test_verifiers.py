@@ -109,3 +109,23 @@ async def test_telebirr_handles_non_200_gracefully():
 
     assert data.portal_reachable is False
     assert data.status == "HTTP_404"
+
+
+async def test_telebirr_retries_once_on_transient_timeout():
+    import httpx
+
+    html = (FIXTURES / "telebirr_receipt.html").read_text(encoding="utf-8")
+    mock_resp = MagicMock(status_code=200, text=html)
+    mock_client = AsyncMock()
+    mock_client.__aenter__.return_value.get = AsyncMock(
+        side_effect=[httpx.ConnectTimeout("timed out"), mock_resp]
+    )
+
+    with (
+        patch("app.verifiers.telebirr.httpx.AsyncClient", return_value=mock_client),
+        patch("app.verifiers.base.asyncio.sleep", new=AsyncMock()),
+    ):
+        data = await get_verifier(BankCode.TELEBIRR).verify("DLG7NE2OV3")
+
+    assert data.portal_reachable is True
+    assert data.settled_amount == Decimal("10")
