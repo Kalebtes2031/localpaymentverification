@@ -42,15 +42,16 @@ class CBEVerifier(BankVerifier):
             url = self.APPS_PDF_URL.format(ref=ref, suffix=digits[-8:])
 
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-        try:
-            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, verify=False) as client:
-                resp = await client.get(url, headers=headers)
-        except httpx.HTTPError:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, verify=False) as client:
+            resp, err_name = await self.fetch_with_retry(client, url, headers=headers, retries=1)
+
+        if resp is None:
             return BankReceiptData(
                 bank=self.bank_code,
                 reference_number=ref,
                 portal_url=url,
                 portal_reachable=False,
+                status=err_name or "HTTP_ERROR",
                 raw_source="cbe_http_error",
             )
 
