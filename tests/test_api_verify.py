@@ -107,3 +107,15 @@ def test_byok_headers_override_default_ocr_provider():
     p2 = get_ocr_provider(base, provider_override="gemini", api_key_override="gem-byok")
     assert isinstance(p2, GeminiOCRProvider)
     assert p2.api_key == "gem-byok"
+
+
+def test_cropped_telebirr_receipt_inferred_when_ocr_returns_other():
+    from app.services.pipeline import _infer_bank_from_ocr
+
+    ocr = OCRResult(
+        provider="openai",
+        sender_bank=BankCode.OTHER,
+        transaction_reference="DL35224CUF",
+        transaction_date_raw="2026/12/03 09:34:27",
+    )
+    assert _infer_bank_from_ocr(ocr) == BankCode.TELEBIRR

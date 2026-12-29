@@ -1,5 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
+import re
 from typing import Iterable, Optional
 
 from app.core.config import Settings
@@ -12,6 +13,28 @@ from app.schemas.verification import (
 )
 from app.services.matcher import evaluate_match
 from app.verifiers.registry import get_verifier
+
+
+def _infer_bank_from_ocr(ocr: OCRResult) -> BankCode:
+    """Infer bank when OCR returned OTHER (e.g. cropped logo) using URL/reference/date clues."""
+    url = (ocr.receipt_url or "").lower()
+    ref = (ocr.transaction_reference or "").strip()
+    date_raw = (ocr.transaction_date_raw or "").strip()
+
+    if "transactioninfo.ethiotelecom.et" in url:
+        return BankCode.TELEBIRR
+    if "mbreciept.cbe.com.et" in url or "apps.cbe.com.et" in url:
+        return BankCode.CBE
+    if "dashenbanksc.com" in url or "LTWS" in ref.upper():
+        return BankCode.DASHEN
+    if "bankofabyssinia.com" in url:
+        return BankCode.BOA
+
+    # Cropped Telebirr app receipt: 10-char alphanumeric ID + YYYY/MM/DD HH:MM:SS
+    if re.fullmatch(r"[A-Z0-9]{10}", ref) and re.match(r"^\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}$", date_raw):
+        return BankCode.TELEBIRR
+
+    return BankCode.OTHER
 
 
 async def verify_payment(
@@ -47,6 +70,8 @@ async def verify_payment(
         ocr_result = await ocr_provider.extract(image_bytes, mime_type=mime_type)
         if not target_bank or target_bank == BankCode.OTHER:
             target_bank = ocr_result.sender_bank
+            if target_bank == BankCode.OTHER:
+                target_bank = _infer_bank_from_ocr(ocr_result)
         target_ref = target_ref or ocr_result.transaction_reference
         target_url = target_url or ocr_result.receipt_url
         target_sender = target_sender or ocr_result.sender_account
