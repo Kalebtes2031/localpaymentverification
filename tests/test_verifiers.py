@@ -81,22 +81,45 @@ async def test_cbe_missing_suffix_returns_unreachable():
     assert data.status == "MISSING_RECEIVER_ACCOUNT_SUFFIX"
 
 
-def test_boa_parses_html():
-    html = """
-    <html><body>
-      <div>Sender's Name:</div><div>Abebe Kebede</div>
-      <div>Receiver's Name:</div><div>Hirut Mengistu</div>
-      <div>Receiver's Account:</div><div>12345678</div>
-      <div>Amount:</div><div>ETB 750.00</div>
-      <div>Date:</div><div>2026-12-16 14:00:00</div>
-    </body></html>
-    """
+def test_boa_parses_api_json_and_requires_sender_suffix():
+    sample_json = {
+        "header": {"status": "success"},
+        "body": [
+            {
+                "Source Account Name": "ANDUALEM LEGESSE TAYE",
+                "Receiver's Account": "1**********08",
+                "Service Charge": "0.6",
+                "Source Account": "2*****43",
+                "Payer's Name": "ANDUALEM LEGESSE TAYE",
+                "Transferred Amount": "100.00",
+                "currency": "ETB",
+                "Transaction Reference": "FT263640Q7TJ",
+                "Transaction Date": "30/12/26 08:26",
+                "Receiver's Name": "Mr Andualem Legesse Taye",
+                "Total Amount including VAT": "100.72",
+            }
+        ],
+    }
     verifier = BOAVerifier()
-    data = verifier.parse_html(html, reference_number="FT26350BOA1", portal_url="https://cs.bankofabyssinia.com/slip/?trx=FT26350BOA1")
+    data = verifier.parse_api_json(
+        sample_json,
+        reference_number="FT263640Q7TJ",
+        portal_url="https://cs.bankofabyssinia.com/api/onlineSlip/getDetails/?id=FT263640Q7TJ69743",
+    )
+    assert data.portal_reachable is True
     assert data.is_completed is True
-    assert data.settled_amount == Decimal("750.00")
-    assert data.receiver_name == "Hirut Mengistu"
-    assert data.receiver_account == "12345678"
+    assert data.settled_amount == Decimal("100.00")
+    assert data.total_paid_amount == Decimal("100.72")
+    assert data.receiver_name == "Mr Andualem Legesse Taye"
+    assert data.receiver_account == "1**********08"
+    assert data.raw_source == "boa_api_json"
+
+
+async def test_boa_missing_or_masked_sender_suffix_returns_unreachable():
+    verifier = BOAVerifier()
+    d1 = await verifier.verify("FT263640Q7TJ", sender_account="2****743")
+    assert d1.portal_reachable is False
+    assert d1.status == "MISSING_SENDER_ACCOUNT_SUFFIX"
 
 
 async def test_telebirr_handles_non_200_gracefully():
