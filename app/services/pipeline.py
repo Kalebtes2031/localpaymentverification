@@ -12,6 +12,7 @@ from app.schemas.verification import (
     VerificationStatus,
 )
 from app.services.matcher import evaluate_match
+from app.services.qr_decoder import decode_qr_from_bytes, parse_qr_payload
 from app.verifiers.registry import get_verifier
 
 
@@ -59,6 +60,16 @@ async def verify_payment(
     target_ref = (reference_number or "").strip() or None
     target_url = (receipt_url or "").strip() or None
     target_sender = sender_account
+
+    # Try free, fast QR code extraction first when an image is provided
+    if image_bytes and (not target_url or not target_ref or not target_bank or target_bank == BankCode.OTHER):
+        qr_text = decode_qr_from_bytes(image_bytes)
+        qr_bank, qr_ref, qr_url = parse_qr_payload(qr_text)
+        if qr_bank:
+            if not target_bank or target_bank == BankCode.OTHER:
+                target_bank = qr_bank
+            target_ref = target_ref or qr_ref
+            target_url = target_url or qr_url
 
     # Run OCR if we are missing either bank or reference_number (and an image was provided)
     if image_bytes and (not target_ref or not target_bank or target_bank == BankCode.OTHER):

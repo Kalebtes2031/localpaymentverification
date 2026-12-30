@@ -12,7 +12,20 @@ from app.verifiers.base import BankVerifier
 class CBEVerifier(BankVerifier):
     bank_code = BankCode.CBE
     APPS_PDF_URL = "https://apps.cbe.com.et:100/?id={ref}{suffix}"
-    MB_RECEIPT_URL = "https://mbreciept.cbe.com.et/{token}"
+    MB_API_URL = "https://mbreciept.cbe.com.et/api/receipt/{token}"
+
+    @staticmethod
+    def _extract_mb_token(reference_number: str, receipt_url: Optional[str]) -> Optional[str]:
+        if receipt_url:
+            lower = receipt_url.lower()
+            if "mbreciept.cbe.com.et" in lower or "mbreceipt.cbe.com.et" in lower:
+                token = receipt_url.rstrip("/").split("/")[-1]
+                if token:
+                    return token
+        ref = reference_number.strip()
+        if ref.startswith("v2-") or ref.startswith("v1-"):
+            return ref
+        return None
 
     async def verify(
         self,
@@ -24,10 +37,14 @@ class CBEVerifier(BankVerifier):
         timeout: int = 20,
     ) -> BankReceiptData:
         ref = reference_number.strip()
-        if receipt_url and "mbreciept.cbe.com.et" in receipt_url:
+        mb_token = self._extract_mb_token(ref, receipt_url)
+
+        if mb_token:
+            url = self.MB_API_URL.format(token=mb_token)
+            is_mb_api = True
+        elif receipt_url and "apps.cbe.com.et" in receipt_url.lower() and "id=" in receipt_url.lower():
             url = receipt_url
-        elif ref.startswith("v2-") or ref.startswith("v1-"):
-            url = self.MB_RECEIPT_URL.format(token=ref)
+            is_mb_api = False
         else:
             digits = re.sub(r"\D", "", receiver_account or "")
             if len(digits) < 8:
@@ -40,6 +57,7 @@ class CBEVerifier(BankVerifier):
                     raw_source="cbe_missing_suffix",
                 )
             url = self.APPS_PDF_URL.format(ref=ref, suffix=digits[-8:])
+            is_mb_api = False
 
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, verify=False) as client:
@@ -65,9 +83,49 @@ class CBEVerifier(BankVerifier):
                 raw_source="cbe_non_200",
             )
 
+        if is_mb_api or "application/json" in resp.headers.get("content-type", "").lower():
+            return self.parse_mb_json(resp.json(), reference_number=ref, portal_url=url)
         if resp.content.startswith(b"%PDF"):
             return self.parse_pdf_bytes(resp.content, reference_number=ref, portal_url=url)
         return self.parse_html(resp.text, reference_number=ref, portal_url=url)
+
+    def parse_mb_json(self, data: dict, *, reference_number: str, portal_url: str) -> BankReceiptData:
+        payment = data.get("payment") or {}
+        status = (payment.get("status") or "").strip()
+        is_completed = status.upper() in {"COMPLETED", "SUCCESS", "SUCCESSFUL"}
+        date_raw = payment.get("dateTime")
+        tx_date = self.parse_datetime_formats(
+            date_raw,
+            [
+                "%b %d, %Y, %I:%M %p",
+                "%b %d, %Y %I:%M %p",
+                "%b %d, %Y, %I:%M:%S %p",
+                "%Y-%m-%d %H:%M:%S",
+            ],
+        )
+        settled = self.parse_decimal(payment.get("amount"))
+        total_debited = self.parse_decimal(payment.get("totalDebited"))
+        fee = self.parse_decimal(payment.get("totalCharge"))
+
+        return BankReceiptData(
+            bank=self.bank_code,
+            reference_number=payment.get("referenceNo") or reference_number,
+            portal_url=portal_url,
+            portal_reachable=bool(settled is not None),
+            status=status,
+            is_completed=is_completed,
+            settled_amount=settled,
+            total_paid_amount=total_debited,
+            service_fee=fee,
+            currency="ETB",
+            sender_name=payment.get("payer"),
+            sender_account=payment.get("payerAccount"),
+            receiver_name=payment.get("receiver"),
+            receiver_account=payment.get("receiverAccount"),
+            transaction_date=tx_date,
+            transaction_date_raw=date_raw,
+            raw_source="cbe_mb_json",
+        )
 
     def parse_pdf_bytes(self, pdf_bytes: bytes, *, reference_number: str, portal_url: str) -> BankReceiptData:
         reader = PdfReader(BytesIO(pdf_bytes))

@@ -129,3 +129,33 @@ async def test_telebirr_retries_once_on_transient_timeout():
 
     assert data.portal_reachable is True
     assert data.settled_amount == Decimal("10")
+
+
+def test_cbe_parses_mbreciept_json():
+    verifier = CBEVerifier()
+    sample_json = {
+        "payment": {
+            "payer": "Andualem Legesse Taye",
+            "payerAccount": "1****5518",
+            "receiver": "Andualem Legesse Taye",
+            "receiverAccount": "1****1808",
+            "dateTime": "Dec 30, 2026, 6:25 AM",
+            "referenceNo": "FT26364N283P",
+            "amount": "100.00 ETB",
+            "totalCharge": "0.00 ETB",
+            "totalDebited": "100.00 ETB",
+            "status": "COMPLETED",
+        }
+    }
+    data = verifier.parse_mb_json(
+        sample_json,
+        reference_number="v2-hfHCxP0jo6W3QOMFoxtG",
+        portal_url="https://mbreciept.cbe.com.et/api/receipt/v2-hfHCxP0jo6W3QOMFoxtG",
+    )
+    assert data.portal_reachable is True
+    assert data.is_completed is True
+    assert data.reference_number == "FT26364N283P"
+    assert data.settled_amount == Decimal("100.00")
+    assert data.receiver_account == "1****1808"
+    assert data.receiver_name == "Andualem Legesse Taye"
+    assert data.raw_source == "cbe_mb_json"

@@ -119,3 +119,16 @@ def test_cropped_telebirr_receipt_inferred_when_ocr_returns_other():
         transaction_date_raw="2026/12/03 09:34:27",
     )
     assert _infer_bank_from_ocr(ocr) == BankCode.TELEBIRR
+
+
+def test_parse_qr_payload_handles_cbe_mbreceipt_and_mbreciept():
+    from app.services.qr_decoder import parse_qr_payload
+
+    b1, ref1, url1 = parse_qr_payload("https://mbreceipt.cbe.com.et/v2-hfHCxP0jo6W3QOMFoxtG")
+    assert b1 == BankCode.CBE
+    assert ref1 == "v2-hfHCxP0jo6W3QOMFoxtG"
+    assert url1 == "https://mbreciept.cbe.com.et/v2-hfHCxP0jo6W3QOMFoxtG"
+
+    b2, ref2, _ = parse_qr_payload("https://transactioninfo.ethiotelecom.et/receipt/DLG7NE2OV3")
+    assert b2 == BankCode.TELEBIRR
+    assert ref2 == "DLG7NE2OV3"
