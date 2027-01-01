@@ -3,6 +3,8 @@ from decimal import Decimal
 import re
 from typing import Iterable, Optional
 
+import httpx
+
 from app.core.config import Settings
 from app.ocr.registry import get_ocr_provider
 from app.schemas.verification import (
@@ -78,7 +80,22 @@ async def verify_payment(
             provider_override=ocr_provider_override,
             api_key_override=ocr_api_key_override,
         )
-        ocr_result = await ocr_provider.extract(image_bytes, mime_type=mime_type)
+        try:
+            ocr_result = await ocr_provider.extract(image_bytes, mime_type=mime_type)
+        except httpx.HTTPStatusError as exc:
+            return VerificationResponse(
+                status=VerificationStatus.UNREACHABLE,
+                bank=target_bank or BankCode.OTHER,
+                reference_number=target_ref,
+                error=f"OCR provider ({ocr_provider.name}) returned HTTP {exc.response.status_code}.",
+            )
+        except (httpx.HTTPError, ValueError) as exc:
+            return VerificationResponse(
+                status=VerificationStatus.UNREACHABLE,
+                bank=target_bank or BankCode.OTHER,
+                reference_number=target_ref,
+                error=f"OCR provider ({ocr_provider.name}) failed: {type(exc).__name__}.",
+            )
         if not target_bank or target_bank == BankCode.OTHER:
             target_bank = ocr_result.sender_bank
             if target_bank == BankCode.OTHER:
